@@ -1,0 +1,3 @@
+# Build output and release staging (the workflow builds these)
+/asi/target/
+/dist/

@@ -37,7 +37,8 @@
 ## Requirements
 
 * GTA VI, the Xbox Series build **1.0.2.1**, running on PC under **[larp](https://github.com/larpcity/larp)** v1.0.6 or
-  newer (tested with v1.3.1). Other runtimes for that build should work through an .asi loader (see Install), untested.
+  newer (tested with v1.3.1 and the larp-amd 2026.12.06 build). Other runtimes for that build should work through an
+  .asi loader (see Install), untested.
   The DLL finds the game by its code; on any other game build it logs it and changes nothing.
 * The **Deezer desktop app** for Windows, Free or Premium — the one from
   [deezer.com/download](https://www.deezer.com/download) or the Microsoft Store version. The web player in a browser is

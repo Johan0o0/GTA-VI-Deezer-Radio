@@ -30,16 +30,19 @@
 * **Album cover on the wheel** — the station's icon shows the cover of the song that's playing (off with
   `album_art = false`)
 * **Dances to the beat** — your character's in-car dance follows the real tempo of the song
-* **One file** — `vi_radio.asi`: larp loads it from its `mods` folder, other runtimes through an .asi loader
+* **One file** — `vi_radio.asi`: larp and VODKA load it from their `mods` folder, other runtimes through an .asi
+  loader
 * **Works with any Deezer account** — Deezer Free or Premium, desktop app from deezer.com or the Microsoft Store; no
   account, login, token or API key is read or needed by the mod
 
 ## Requirements
 
 * GTA VI, the Xbox Series build **1.0.2.1**, running on PC under **[larp](https://github.com/larpcity/larp)** v1.0.6 or
-  newer (tested with v1.3.1 and the larp-amd 2026.12.06 build). Other runtimes for that build should work through an
-  .asi loader (see Install), untested.
-  The DLL finds the game by its code; on any other game build it logs it and changes nothing.
+  newer (tested with v1.3.1 and the larp-amd 2026.12.06 build), or under
+  **[VODKA](https://github.com/skuza-oss/vodka)** (tested with v0.7.1). Other runtimes for that build should work
+  through an .asi loader (see Install), untested.
+  The DLL finds the game by its code, not by the runtime's name; on any other game build it logs it and changes
+  nothing.
 * The **Deezer desktop app** for Windows, Free or Premium — the one from
   [deezer.com/download](https://www.deezer.com/download) or the Microsoft Store version. The web player in a browser is
   not supported.
@@ -52,6 +55,7 @@
 2. Close the game.
 3. Copy `vi_radio.asi` into the folder your runtime loads .asi files from:
    * **larp**: its `mods` folder, `Larp\mods\`, next to `Larp\bin\` (make it if it isn't there).
+   * **VODKA**: its `mods` folder, `VODKA\mods\` (it loads the .asi files there through the ViceHook it ships).
    * **Other runtimes** (untested): an .asi loader such as [VISE](https://github.com/letilav0/VISE) (its `plugins\`
      folder) or [ViceASI](https://github.com/PEVsufferer/ViceASI) (its own folder, `plugins\` or `scripts\`).
 4. Start Deezer, then start the game (either order works).

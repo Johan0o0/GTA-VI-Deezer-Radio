@@ -101,6 +101,7 @@ struct Link {
     ours_playing: bool,      // Deezer was playing for our station (only then do we pause it when the player leaves)
     last_state: String,
     last_song: (String, String),
+    shown: (String, String),        // what the wheel currently shows (the song, or "Volume N %" while vol_show runs)
     last_err: String,
     // all the song's artists (artists.rs, Deezer's accessibility tree; the media session has the first one only)
     artists: crate::artists::Artists,
@@ -118,7 +119,11 @@ struct Link {
     local: Option<bool>,            // the song is a local file (None: not known yet)
     local_until: Option<Instant>,   // look for a local file's bar until then
     art: crate::art::Art,           // the album cover as the wheel icon (vi_radio.toml album_art, default on)
+    vol_show: Option<Instant>,      // "Volume N %" is in the wheel text until then, then the song text comes back
 }
+
+/// How long the wheel shows the volume level after a change (longer than a pause between two steps).
+const VOLUME_SHOW: Duration = Duration::from_millis(1800);
 
 /// How long a song with no track number is looked for in Deezer's bar as a local file.
 const LOCAL_LOOK: Duration = Duration::from_secs(30);
@@ -138,16 +143,21 @@ fn run() {
     let loud = crate::loud::Loud::new(toml_bool(&toml, "normalize_local_files").unwrap_or(true), lufs);
     let mut l = Link { vol: crate::inject::DeezerVolume::new(), last_stats: Instant::now(), left_at: None, last_want: false,
                        last_playing: false, mgr: None, next_mgr_try: Instant::now(), ours_playing: false, last_state: String::new(),
-                       last_song: (String::new(), String::new()), last_err: String::new(),
+                       last_song: (String::new(), String::new()), shown: (String::new(), String::new()), last_err: String::new(),
                        artists: crate::artists::Artists::new(), raw: (String::new(), String::new(), String::new()), all: None, read_until: None,
                        next_read: Instant::now(), last_early: 0,
                        last_carrier: f32::NAN.to_bits(), last_sid: 0x10000, pause_on_start: true, start_check: None,
                        was_playing: false, loud, local: None, local_until: None,
-                       art: crate::art::Art::new(toml_bool(&toml, "album_art").unwrap_or(true)) };
+                       art: crate::art::Art::new(toml_bool(&toml, "album_art").unwrap_or(true)), vol_show: None };
     if l.loud.is_on() { crate::files::start(l.loud.file_keys()); } // local files measured before they play
     l.pause_on_start = toml_bool(&toml, "pause_on_start").unwrap_or(true);
     if l.pause_on_start { l.start_check = Some(Instant::now() + START_CHECK); } else { log("link: pause_on_start = false: Deezer playing outside the game is left alone"); }
-    if toml_bool(&toml, "controller_skip").unwrap_or(true) { crate::pad::start(); } else { log("link: controller_skip = false: no skipping from the controller"); }
+    crate::volume::load(toml_num(&toml, "volume"));
+    let do_skip = toml_bool(&toml, "controller_skip").unwrap_or(true);
+    let do_volume = toml_bool(&toml, "volume_control").unwrap_or(true);
+    if !do_skip { log("link: controller_skip = false: no skipping from the controller"); }
+    if !do_volume { log("link: volume_control = false: no volume keys in the radio wheel"); }
+    if do_skip || do_volume { crate::pad::start(do_skip, do_volume); }
     while !STOP.load(Ordering::SeqCst) {
         if let Err(e) = l.tick() {
             let s = format!("{e}");
@@ -160,7 +170,7 @@ fn run() {
             if STOP.load(Ordering::SeqCst) { break; }
             std::thread::sleep(Duration::from_millis(50));
             #[cfg(feature = "dev")] crate::rec::drain();
-            if want_now() != l.last_want || l.read_due() || l.art.due() || crate::pad::pending() { break; }
+            if want_now() != l.last_want || l.read_due() || l.art.due() || crate::pad::pending() || l.vol_show.is_some_and(|t| Instant::now() >= t) { break; }
         }
     }
     // unload: Deezer playing for us (lowered) would come back at full volume; pause it first (not one to hand back)
@@ -191,13 +201,42 @@ fn want_now() -> bool {
 }
 
 impl Link {
+    /// Put `title` / `artist` in the wheel's song text unless that is what it shows already.
+    fn show(&mut self, title: &str, artist: &str) {
+        let text = (title.to_string(), artist.to_string());
+        if text != self.shown {
+            unsafe { songs::set_song(&text.0, &text.1); }
+            self.shown = text;
+        }
+    }
+
     /// Publish metadata before artwork or accessibility lookups can stall this tick; enrich artists later.
     fn publish_song(&mut self, title: &str, artist: &str) {
         let song = song_text(title, artist, self.all.as_deref());
         if song != self.last_song {
-            unsafe { songs::set_song(&song.0, &song.1); }
             log(&format!("link: song text -> {} / {}{}", song.0, song.1, if self.all.is_some() { " (all artists)" } else { "" }));
             self.last_song = song;
+        }
+        if self.vol_show.is_none() {
+            let (t, a) = self.last_song.clone();
+            self.show(&t, &a);
+        }
+    }
+
+    /// A volume step from the wheel: show "Volume N %" (in place of the song title, the artist stays) for VOLUME_SHOW.
+    fn show_volume(&mut self, p: i32) {
+        self.vol_show = Some(Instant::now() + VOLUME_SHOW);
+        let label = crate::volume::label(p);
+        let artist = self.last_song.1.clone();
+        self.show(&label, &artist);
+    }
+
+    /// The volume level has been shown long enough: put the song text back.
+    fn volume_expired(&mut self) {
+        if self.vol_show.is_some_and(|t| Instant::now() >= t) {
+            self.vol_show = None;
+            let (t, a) = self.last_song.clone();
+            self.show(&t, &a);
         }
     }
 
@@ -227,7 +266,25 @@ impl Link {
         // the player's car radio, driver or passenger (current_station alone is 0 for a passenger)
         let (cur, on) = if r != 0 { (unsafe { player_station(image, r) }, radio_on(r)) } else { (0, false) };
         let want = clone != 0 && cur == clone && on;
-        let skips = crate::pad::take(); // controller presses (pad.rs): acted on below, or dropped
+        self.volume_expired(); // "Volume N %" shown long enough: song text back
+        // controller / keyboard presses (pad.rs): volume steps act here (the station's gain, volume.rs), skips below
+        let mut skips = Vec::new();
+        for (at, e) in crate::pad::take() {
+            match e {
+                crate::pad::Event::Skip(k) => skips.push((at, k)),
+                crate::pad::Event::VolumeUp | crate::pad::Event::VolumeDown => {
+                    if !crate::pad::fresh(at) {
+                        log("pad: volume dropped (pressed too long ago)");
+                    } else if !want {
+                        log("pad: volume ignored (the car radio is not on the Deezer station)");
+                    } else {
+                        let delta = if e == crate::pad::Event::VolumeUp { crate::volume::STEP } else { -crate::volume::STEP };
+                        let p = crate::volume::adjust(delta);
+                        self.show_volume(p);
+                    }
+                }
+            }
+        }
         // Lower Deezer only while a started capture can feed the game; errors/restarters restore desktop output.
         let inj = crate::inject::installed() && crate::beat::available();
         if want { self.left_at = None; } else if self.ours_playing && self.left_at.is_none() { self.left_at = Some(Instant::now()); }

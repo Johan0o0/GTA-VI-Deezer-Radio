@@ -80,6 +80,10 @@ static HOLD_UNTIL: AtomicU64 = AtomicU64::new(0);
 static GAIN: AtomicU32 = AtomicU32::new(0x3f80_0000);
 /// A local file's loudness gain as applied now (dB, f32 bits), ramping to loud::target_db().
 static NORM_DB: AtomicU32 = AtomicU32::new(0);
+/// The station's volume gain (volume.rs) as applied now (f32 bits), ramping to volume::gain().
+static VOL_CUR: AtomicU32 = AtomicU32::new(0x3f80_0000);
+/// How fast the station's volume follows volume::gain() (in gain per second: 0 -> 1 in half a second).
+const VOLUME_RAMP_PER_S: f32 = 2.0;
 /// Headroom of the carrier song last written over (f32 bits, NaN = none yet), for the log.
 static CARRIER_DB: AtomicU32 = AtomicU32::new(0x7fc0_0000);
 static INFLIGHT: AtomicU32 = AtomicU32::new(0);
@@ -180,8 +184,15 @@ unsafe fn build(blk: &mut [f32; FRAMES * 3]) {
         let next = if want > cur { (cur + step).min(want) } else { (cur - step).max(want) };
         NORM_DB.store(next.to_bits(), Ordering::Relaxed);
         let g = f(&GAIN);
-        let g0 = g * 10f32.powf(cur / 20.0);
-        let dg = (g * 10f32.powf(next / 20.0) - g0) / FRAMES as f32;
+        // the station's volume (volume.rs): ramped across the block like the loudness gain, so a step in the wheel
+        // does not click
+        let vc = f(&VOL_CUR);
+        let vt = crate::volume::gain();
+        let vstep = VOLUME_RAMP_PER_S * FRAMES as f32 / SR as f32;
+        let v1 = if vt > vc { (vc + vstep).min(vt) } else { (vc - vstep).max(vt) };
+        VOL_CUR.store(v1.to_bits(), Ordering::Relaxed);
+        let g0 = g * 10f32.powf(cur / 20.0) * vc;
+        let dg = (g * 10f32.powf(next / 20.0) * v1 - g0) / FRAMES as f32;
         for k in 0..FRAMES {
             let gk = g0 + dg * k as f32;
             let at = ((r as usize + k) & (NFR - 1)) * 2;
@@ -193,6 +204,7 @@ unsafe fn build(blk: &mut [f32; FRAMES * 3]) {
     } else {
         blk.fill(0.0);
         NORM_DB.store(want.to_bits(), Ordering::Relaxed); // nothing playing: no ramp to hear
+        VOL_CUR.store(crate::volume::gain().to_bits(), Ordering::Relaxed);
     }
     R.store(r, Ordering::Relaxed);
     let q = w.wrapping_sub(r).min(NFR as u32);

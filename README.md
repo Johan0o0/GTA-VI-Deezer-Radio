@@ -27,6 +27,9 @@
   not jump up or down when you tune in
 * **Follows the radio** — tune to it and Deezer plays; tune away or switch the radio off and it pauses
 * **Song and artist on the wheel** — the title and artist of what's playing, live
+* **Volume on the wheel** — while the Deezer station plays, hold d-pad left (the radio wheel) and press d-pad up or down
+  to set the station's volume from 0 to 150 % in 5 % steps (keyboard: hold the left arrow, press up / down). The level is
+  shown in place of the song title while it changes, and is kept between game starts
 * **Album cover on the wheel** — the station's icon shows the cover of the song that's playing (off with
   `album_art = false`)
 * **Dances to the beat** — your character's in-car dance follows the real tempo of the song
@@ -75,10 +78,17 @@ All are optional.
 | `pause_on_start` | `true` | Deezer already playing on the PC when the game world loads is paused once, so it only plays through the station. Set to `false` to leave it playing outside the game; the station then takes it over while you listen and gives it back playing when you tune away. |
 | `album_art` | `true` | Show the cover of the current song as the station's icon on the wheel. A song without a cover shows the Deezer icon. Set to `false` to always keep the Deezer icon. |
 | `controller_skip` | `true` | While the Deezer station plays, hold d-pad left (the radio wheel) and press **B** for the next song or **X** to go back. Set to `false` to ignore the controller. |
+| `volume_control` | `true` | While the Deezer station plays, hold d-pad left (the radio wheel) and press **d-pad up** to turn the station up or **d-pad down** to turn it down, 5 % per step (keyboard: hold the left arrow, press the up / down arrows; hold to repeat). The wheel shows `Volume N %` for a moment. Set to `false` to ignore these keys. |
+| `volume` | `100` | Starting volume of the station in percent, 0 to 150 (rounded). The wheel's setting is saved in `vi_radio_volume.txt` next to the DLL and restored at every start; a `volume` line in `vi_radio.toml` overrides the saved level. 100 % is as loud as the game's own stations; above 100 % the station plays louder and a song mastered very loud can distort. |
 | `auto_update` | `true` | Release builds check this repository's releases once per game start and install a newer `vi_radio.asi` for the next start (SHA-256 checked; a version that does not run is rolled back). Set to `false` to stay on the version you installed. |
 
 **Skipping songs:** the controller shortcut above, Deezer itself, or your keyboard's media keys (Next / Previous
 Track). The wheel follows.
+
+**Volume:** the wheel's volume keys only act while the Deezer station is the one playing on the car radio (the same
+when skipping works). The saved level is the file `vi_radio_volume.txt` next to `vi_radio.asi`; delete it to go back to
+100 % (or the `volume` setting). This is a separate volume from the game's own radio and master volumes, which still
+apply on top.
 
 **Your own icon:** the Deezer icon is built into `vi_radio.asi`; no separate icon file is needed. An optional
 `icon_rgba.bin` next to it overrides the built-in icon. Any square picture works: with Python and Pillow, run
@@ -135,13 +145,15 @@ contains no game code. Build it yourself from the source if you prefer.
 * **Deezer's window**, read-only, through Windows UI Automation: the name of the song's artists (the media session
   only carries the first one). It never types, clicks or changes anything in Deezer.
 * **Deezer's settings file**, read-only: to tell whether its volume normalization is on.
-* **Your controller**, read-only: while the game window is in front it reads the buttons through XInput (Windows'
-  controller API) to see d-pad left + X / B. Nothing is sent to the controller.
+* **Your controller and keyboard**, read-only: while the game window is in front it reads the controller through XInput
+  (Windows' controller API) to see d-pad left + X / B, and d-pad left + up / down, and the arrow keys through
+  `GetAsyncKeyState`. Nothing is sent to the controller or keyboard.
 * **The internet, for updates only**: once per game start a release build asks GitHub's API for this repository's
   latest release and, if there is a newer one, downloads its `vi_radio.asi` from GitHub. Nothing else is fetched, and
   nothing is sent but a plain HTTPS request (user agent `vi_radio/<version>`). Turned off with `auto_update = false`.
 * **Files next to the DLL**: `vi_radio.log` (what it did; look here if something is off), `vi_radio_state.json`,
-  `vi_radio_deezer_volume.txt`; after an update `vi_radio.asi.old` and `vi_radio_update.txt` for a while.
+  `vi_radio_deezer_volume.txt`, `vi_radio_volume.txt` (the station's volume setting); after an update `vi_radio.asi.old`
+  and `vi_radio_update.txt` for a while.
 
 ## How It Works
 
@@ -152,7 +164,9 @@ contains no game code. Build it yourself from the source if you prefer.
   captured from the Deezer process. Everything after that is the game's own mixing: car, distance, volume, effects.
 * **The loudness:** every song the game plays has a headroom value in its audio header, and the game plays it at minus
   that headroom (its songs are mastered so that this lands on -14 LUFS). The carrier's headroom would apply to your
-  music too, so the DLL raises each block by it. Deezer normalizes to -14 LUFS as well, so they match.
+  music too, so the DLL raises each block by it. Deezer normalizes to -14 LUFS as well, so they match. The wheel's
+  volume setting is a gain of its own on those same blocks (0–150 %), ramped over half a second so a step does not
+  click, before the game's own radio, master and distance volumes apply.
 * **Song text:** the wheel's title and artist text lookups for this station are answered with the current song.
 * **The icon:** a texture the DLL makes with the game's own texture function, put in place of an off-wheel station's
   icon; a cover is a new texture over a second picture buffer.
